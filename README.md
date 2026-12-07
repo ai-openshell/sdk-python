@@ -135,7 +135,7 @@ The package includes generated gRPC bindings under `openshell._proto` for access
 
 Use SDK and gateway versions from the same OpenShell release when possible. SDK releases follow core releases: SDK `X.Y.Z` is built from core `vX.Y.Z`.
 
-The generated bindings currently target core `v0.1.7`, pinned by `OPENSHELL_CORE_REF` in `mise.toml`.
+The generated bindings target the OpenShell core version pinned by `OPENSHELL_CORE_REF` in `mise.toml`.
 
 ## Contributing
 
