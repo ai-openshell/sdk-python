@@ -38,7 +38,7 @@ OPENSHELL_GATEWAY=e2e mise run e2e
 scripts/e2e/stop-gateway.sh
 ```
 
-`e2e:image` builds the sandbox image from `tests/e2e/Dockerfile.workload`, a copy of core's, with the Python version from `.python-version` and `cloudpickle`, so `Sandbox.exec_python` can run the client's callables.
+`e2e:image` builds the sandbox image from `tests/e2e/Dockerfile.workload`, owned here, with the Python version from `.python-version` and `cloudpickle`, so `Sandbox.exec_python` can run the client's callables.
 
 `start-gateway.sh` is meant for throwaway hosts. It registers `e2e` as the active gateway, and `stop-gateway.sh` removes every sandbox container labelled with core's default namespace. Set `XDG_CONFIG_HOME` to keep your own gateway registrations apart.
 
