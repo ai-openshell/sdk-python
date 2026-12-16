@@ -50,7 +50,6 @@ hack/e2e/stop-gateway.sh
   of Origin](https://developercertificate.org/).
 - Every change goes through a pull request and the required `OpenShell / Maintainer Approval` check.
 - A maintainer listed in [MAINTAINERS.md](MAINTAINERS.md) can approve a PR.
-- [CODEOWNERS](.github/CODEOWNERS) requires human approval from the infra team for `.github/` and `hack/`. OpenShell maintainers review changes to `MAINTAINERS.md`.
 - New files need only the license line `SPDX-License-Identifier: Apache-2.0`
   in a comment. Keep the existing headers as they are.
 
