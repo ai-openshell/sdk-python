@@ -50,7 +50,8 @@ hack/e2e/stop-gateway.sh
   of Origin](https://developercertificate.org/).
 - Every change goes through a pull request and the required `OpenShell / Maintainer Approval` check.
 - A maintainer listed in [MAINTAINERS.md](MAINTAINERS.md) can approve a PR. Gator can approve the current head of a maintainer-authored PR when every commit has a verified maintainer signature.
-- [CODEOWNERS](.github/CODEOWNERS) also requires human approval for some paths. The infra team reviews workflows and scripts in `hack/`. OpenShell maintainers review ownership rules, the maintainer list, build configuration, dependencies (including Dependabot), and the E2E workload Dockerfile.
+- [CODEOWNERS](.github/CODEOWNERS) also requires human approval for some paths. The infra team reviews workflows and scripts in `hack/`. OpenShell maintainers review ownership rules, the maintainer list, build configuration, `pyproject.toml`, Dependabot, and the E2E workload Dockerfile.
+- Changes limited to `uv.lock` do not require code owner approval. Dependabot PRs still need a listed maintainer’s approval because Gator approval requires a maintainer-authored PR.
 - New files need only the license line `SPDX-License-Identifier: Apache-2.0`
   in a comment. Keep the existing headers as they are.
 

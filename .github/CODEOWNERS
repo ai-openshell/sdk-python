@@ -6,7 +6,7 @@
 /.github/workflows/ @ai-openshell/infra
 /hack/ @ai-openshell/infra
 
-# Maintainers review ownership, build configuration, and dependencies.
+# Maintainers review ownership, build configuration, and dependency manifests.
 /.github/CODEOWNERS @ai-openshell/maintainers
 /.github/dependabot.yml @ai-openshell/maintainers
 /MAINTAINERS.md @ai-openshell/maintainers
@@ -14,5 +14,4 @@
 /mise.lock @ai-openshell/maintainers
 /.python-version @ai-openshell/maintainers
 /pyproject.toml @ai-openshell/maintainers
-/uv.lock @ai-openshell/maintainers
 /tests/e2e/Dockerfile.workload @ai-openshell/maintainers
