@@ -9,17 +9,15 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 # Supplied from .python-version by the build task, so exec_python can unpickle
 # what the client pickled with cloudpickle.
 ARG PYTHON_VERSION
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        bash ca-certificates curl git openssl python3 python3-pip python3-venv python-is-python3 \
-    && rm -rf /var/lib/apt/lists/* \
-    && if getent passwd ubuntu >/dev/null; then userdel ubuntu; fi \
+RUN if getent passwd ubuntu >/dev/null; then userdel ubuntu; fi \
     && if getent group ubuntu >/dev/null; then groupdel ubuntu; fi \
     && groupadd --gid 1000 sandbox \
     && useradd --uid 1000 --gid sandbox --create-home --shell /bin/bash sandbox \
     && UV_PYTHON_INSTALL_DIR=/sandbox/.uv/python uv python install "${PYTHON_VERSION}" \
     && UV_PYTHON_INSTALL_DIR=/sandbox/.uv/python uv venv --python "${PYTHON_VERSION}" --seed /sandbox/.venv \
     && uv pip install --python /sandbox/.venv/bin/python cloudpickle==3.1.2 google-auth==2.40.3 requests==2.32.5 \
+    && install -Dm644 "$(/sandbox/.venv/bin/python -m certifi)" /etc/ssl/certs/ca-certificates.crt \
+    && ln -s certs/ca-certificates.crt /etc/ssl/cert.pem \
     && chown -R sandbox:sandbox /sandbox \
     && uv cache clean
 
