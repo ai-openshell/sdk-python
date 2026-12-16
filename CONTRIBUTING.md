@@ -33,9 +33,9 @@ CI runs the unit tests on every Python version the package supports (3.11 to
 
 ```shell
 mise run e2e:image
-scripts/e2e/start-gateway.sh "$(mise run -q core:version)" --default-image openshell/e2e-python:dev
+hack/e2e/start-gateway.sh "$(mise run -q core:version)" --default-image openshell/e2e-python:dev
 OPENSHELL_GATEWAY=e2e mise run e2e
-scripts/e2e/stop-gateway.sh
+hack/e2e/stop-gateway.sh
 ```
 
 `e2e:image` builds the sandbox image from `tests/e2e/Dockerfile.workload`, owned here, with the Python version from `.python-version` and `cloudpickle`, so `Sandbox.exec_python` can run the client's callables.
@@ -50,7 +50,7 @@ scripts/e2e/stop-gateway.sh
   of Origin](https://developercertificate.org/).
 - Every change goes through a pull request and the required `OpenShell / Maintainer Approval` check.
 - A maintainer listed in [MAINTAINERS.md](MAINTAINERS.md) can approve a PR. Gator can approve the current head of a maintainer-authored PR when every commit has a verified maintainer signature.
-- CI, release, build configuration, and approval controls also require human approval from `@ai-openshell/infra`, as listed in [.github/CODEOWNERS](.github/CODEOWNERS).
+- [CODEOWNERS](.github/CODEOWNERS) also requires human approval for some paths. The infra team reviews workflows and scripts in `hack/`. OpenShell maintainers review ownership rules, the maintainer list, build configuration, dependencies (including Dependabot), and the E2E workload Dockerfile.
 - New files need only the license line `SPDX-License-Identifier: Apache-2.0`
   in a comment. Keep the existing headers as they are.
 
@@ -90,7 +90,7 @@ changes, push them to the same branch.
 
 A nightly job checks core's `main` for breaking proto changes and RPCs the SDK
 doesn't cover yet, and keeps one issue labeled `core-drift` up to date. See
-[scripts/README.md](scripts/README.md) for how both work.
+[hack/README.md](hack/README.md) for how both work.
 
 ## Releases
 
@@ -102,7 +102,7 @@ Merging a pull request that moves the pin to a stable core tag releases the SDK.
 changed to a stable tag. Then it:
 
 1. tags `vX.Y.Z` at the merged commit and creates a draft GitHub release, with
-   the pull request's description as notes (`scripts/release/tag-release.sh`);
+   the pull request's description as notes (`hack/release/tag-release.sh`);
 2. builds the wheel and sdist at version `X.Y.Z`, verifies them, and writes
    their checksums;
 3. publishes to PyPI from the `pypi` environment with trusted publishing;
