@@ -29,7 +29,7 @@ CI runs the unit tests on every Python version the package supports (3.11 to
 
 ## E2E tests
 
-`tests/e2e` runs against a real gateway; `mise run test` skips it. CI runs it against the published gateway of the pinned core version, with the Docker compute driver. To run it locally, you need Docker with the compose plugin:
+`tests/e2e` runs against a real gateway; `mise run test` skips it. CI runs it against the published Helm chart of the pinned core version on a local kind cluster, with the Kubernetes compute driver; core's release images no longer carry the Docker driver. To run it locally, you need Docker; mise installs kind, kubectl and helm:
 
 ```shell
 mise run e2e:image
@@ -40,7 +40,7 @@ scripts/e2e/stop-gateway.sh
 
 `e2e:image` builds the sandbox image from `tests/e2e/Dockerfile.workload`, owned here, with the Python version from `.python-version` and `cloudpickle`, so `Sandbox.exec_python` can run the client's callables.
 
-`start-gateway.sh` is meant for throwaway hosts. It registers `e2e` as the active gateway, and `stop-gateway.sh` removes every sandbox container labelled with core's default namespace. Set `XDG_CONFIG_HOME` to keep your own gateway registrations apart.
+`start-gateway.sh` is meant for throwaway hosts. It creates the kind cluster `openshell-e2e` with the gateway on `127.0.0.1:8080` and registers `e2e` as the active gateway; `stop-gateway.sh` deletes the cluster. Set `XDG_CONFIG_HOME` to keep your own gateway registrations apart.
 
 ## Commits and pull requests
 
