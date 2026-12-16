@@ -8,7 +8,7 @@
 # Run from the root of an sdk-python clone. Builds branch core/<tag> from
 # origin/main (or --base) in a temporary worktree: pin change
 # (OPENSHELL_CORE_REF in mise.toml), regenerated bindings, refreshed copies of
-# core files (scripts/vendored-core-files.txt), one commit
+# core files (hack/vendored-core-files.txt), one commit
 # "chore(core): track <tag>". Then pushes it and opens a PR labeled
 # core-bump plus stable or prerelease, and closes open pre-release proposals
 # for older tags. --dry-run does the local part, prints the PR body, and
@@ -134,7 +134,7 @@ git worktree add --quiet -b "$branch" "$work/wt" "$base"
     404) echo "- \`$local\` is not in core \`$tag\` yet, left unchanged" >>"$work/fixtures.txt" ;;
     *) echo "ERROR: fetching $src at $tag returned HTTP $status" >&2; exit 1 ;;
     esac
-  done < <(grep -v '^#' scripts/vendored-core-files.txt)
+  done < <(grep -v '^#' hack/vendored-core-files.txt)
 
   # Keep the README's "currently vX.Y.Z" in step with stable pins.
   if [ "$kind" = stable ]; then
@@ -166,7 +166,7 @@ fi
 generated=$(git diff --stat "$base" "$branch" -- src/openshell/_proto | tail -1 | sed "s/^ *//")
 fixtures=$(cat "$work/fixtures.txt")
 
-# shellcheck source=scripts/core-sync/core-registry.sh
+# shellcheck source=hack/core-sync/core-registry.sh
 . "$here/core-registry.sh"
 # A fresh tag's images may not be pushed yet; new releases go to Quay.
 registry=$(core_registry "${tag#v}") || registry=quay.io/ai-openshell
