@@ -19,11 +19,15 @@
 # gateway as "e2e" for the SDK in $XDG_CONFIG_HOME/openshell. Waits up to 15
 # minutes for the chart of a fresh tag to be published.
 #
+# The kind node image is pinned in kind-node-image.sh, which pulls it unless
+# it's already local (CI restores it from a cache).
+#
 # Needs docker, kind, kubectl and helm (mise installs the last three). Meant
 # for throwaway CI hosts: it registers the gateway as the active one, and
 # stop-gateway.sh deletes the kind cluster.
 set -euo pipefail
 
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 chart=oci://quay.io/ai-openshell/charts/openshell
 cluster=openshell-e2e
 name=e2e
@@ -76,8 +80,10 @@ nodes:
         hostPort: $port
         listenAddress: 127.0.0.1
 YAML
+"$here/kind-node-image.sh" --pull
 echo "Creating kind cluster $cluster ..."
-kind create cluster --name "$cluster" --config "$state/kind.yaml" --kubeconfig "$state/kubeconfig" --wait 120s
+kind create cluster --name "$cluster" --config "$state/kind.yaml" --kubeconfig "$state/kubeconfig" \
+  --image "$("$here/kind-node-image.sh" --local-ref)" --wait 120s
 export KUBECONFIG=$state/kubeconfig
 
 echo "Installing Agent Sandbox $agent_sandbox_version ..."
