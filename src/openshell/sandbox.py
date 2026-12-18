@@ -392,9 +392,7 @@ class ClientCredentialsAuth:
             value = metadata.get("oidc_audience")
             self._audience = value if isinstance(value, str) and value else None
         if self._scopes is None:
-            value = metadata.get("oidc_scopes")
-            if isinstance(value, str):
-                self._scopes = tuple(value.split())
+            self._scopes = _parse_oidc_scopes(metadata)
         # Preserve an explicit provider-level opt-in while also honoring the
         # active-gateway construction flag used by the existing OIDC refresher.
         self._insecure = self._insecure or insecure
@@ -2181,6 +2179,31 @@ def _read_oidc_token_bundle(gateway_dir: pathlib.Path) -> dict | None:
         return None
 
 
+def _parse_oidc_scopes(metadata: Mapping[str, object]) -> tuple[str, ...] | None:
+    """Split gateway metadata's `oidc_scopes` on whitespace, like the CLI.
+
+    Returns `None` when the field is absent or not a string.
+    """
+    value = metadata.get("oidc_scopes")
+    return tuple(value.split()) if isinstance(value, str) else None
+
+
+def _read_oidc_scopes(gateway_dir: pathlib.Path) -> str:
+    """Return the gateway's `oidc_scopes` from `metadata.json`, space-joined.
+
+    The Rust CLI sends these scopes on the refresh-token grant. Returns ""
+    if the file is absent or unreadable, or has no non-blank scopes.
+    """
+    metadata_path = gateway_dir / "metadata.json"
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return ""
+    if not isinstance(metadata, dict):
+        return ""
+    return " ".join(_parse_oidc_scopes(metadata) or ())
+
+
 def _normalize_issuer(bundle: dict) -> str | None:
     """Return the bundle's issuer with a trailing slash stripped.
 
@@ -2525,18 +2548,19 @@ class _OidcRefresher:
         token_endpoint = self._discover_token_endpoint(bundle)
         client_id = bundle.get("client_id", "openshell-cli")
 
-        # RFC 6749 §6: refresh_token grant. Form-encoded POST with
-        # grant_type, refresh_token, and (for a public client) client_id.
+        # RFC 6749 §6: form-encoded refresh-token grant with optional scope.
         # No Authorization header (token_endpoint_auth_method="none").
+        form = {
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+            "client_id": client_id,
+        }
+        scope = _read_oidc_scopes(self._gateway_dir)
+        if scope:
+            form["scope"] = scope
+
         try:
-            resp = self._http.post(
-                token_endpoint,
-                data={
-                    "grant_type": "refresh_token",
-                    "refresh_token": refresh_token,
-                    "client_id": client_id,
-                },
-            )
+            resp = self._http.post(token_endpoint, data=form)
         except httpx.HTTPError as e:
             raise SandboxError(
                 f"OIDC token refresh failed for gateway "

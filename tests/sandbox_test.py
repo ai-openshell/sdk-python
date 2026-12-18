@@ -16,6 +16,7 @@ from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Never, cast
+from urllib.parse import parse_qsl
 
 import grpc
 import pytest
@@ -1362,6 +1363,90 @@ def test_refresher_exchanges_refresh_token_when_stale(tmp_path: Path) -> None:
     assert url.endswith("/protocol/openid-connect/token")
     assert b"grant_type=refresh_token" in body
     assert b"refresh_token=r-orig" in body
+
+
+def _refresh_form(body: bytes) -> list[tuple[str, str]]:
+    return sorted(parse_qsl(body.decode(), keep_blank_values=True))
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected_scope"),
+    [
+        (
+            {"oidc_scopes": "openid api://openshell/.default"},
+            "openid api://openshell/.default",
+        ),
+        (
+            {"oidc_scopes": " openid\t api://openshell/.default\n"},
+            "openid api://openshell/.default",
+        ),
+        ({"oidc_scopes": ""}, None),
+        ({"oidc_scopes": "  "}, None),
+        ({}, None),
+        (None, None),
+    ],
+    ids=["configured", "whitespace", "empty", "blank", "absent", "no-metadata"],
+)
+def test_refresher_sends_gateway_oidc_scopes(
+    tmp_path: Path, metadata: dict[str, str] | None, expected_scope: str | None
+) -> None:
+    """The refresh grant carries the gateway's `oidc_scopes`, like the CLI."""
+    if metadata is not None:
+        (tmp_path / "metadata.json").write_text(json.dumps(metadata))
+    _write_bundle(tmp_path, access_token="old", expires_at=1)
+    seen_refresh: list[Any] = []
+    r = _OidcRefresher(tmp_path, "g", write_back=False)
+    _install_mock_transport(r, _make_mock_transport(seen_refresh=seen_refresh))
+
+    assert r.current_access_token() == "refreshed-jwt"
+    expected = [
+        ("client_id", "openshell-cli"),
+        ("grant_type", "refresh_token"),
+        ("refresh_token", "r-orig"),
+    ]
+    if expected_scope is not None:
+        expected.append(("scope", expected_scope))
+    [(_, body)] = seen_refresh
+    assert _refresh_form(body) == sorted(expected)
+
+
+def test_cluster_bearer_provider_sends_gateway_oidc_scopes(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Issue #92: the provider sends `oidc_scopes` without extra arguments."""
+    gateway_dir = tmp_path / "g"
+    gateway_dir.mkdir()
+    (gateway_dir / "metadata.json").write_text(
+        json.dumps(
+            {
+                "gateway_endpoint": "https://127.0.0.1:8443",
+                "auth_mode": "oidc",
+                "oidc_scopes": "openid api://openshell/.default",
+            }
+        )
+    )
+    _write_bundle(gateway_dir, access_token="old", expires_at=1)
+    seen_refresh: list[Any] = []
+    transport = _make_mock_transport(seen_refresh=seen_refresh)
+    real_client = sandbox_module.httpx.Client
+
+    def mock_client(**kwargs: Any) -> Any:
+        return real_client(transport=transport, **kwargs)
+
+    # Route the refresher's own HTTP client through the mock transport.
+    monkeypatch.setattr(sandbox_module.httpx, "Client", mock_client)
+    provider, close = _make_cluster_bearer_provider(gateway_dir, "g")
+    try:
+        assert provider() == "refreshed-jwt"
+    finally:
+        assert close is not None
+        close()
+
+    [(_, body)] = seen_refresh
+    form = _refresh_form(body)
+    assert [value for key, value in form if key == "scope"] == [
+        "openid api://openshell/.default"
+    ]
 
 
 def test_refresher_writes_back_when_enabled(tmp_path: Path) -> None:
