@@ -287,9 +287,13 @@ def _is_loopback_host(hostname: str | None) -> bool:
 
 
 def _validate_bearer_transport(
-    endpoint: str, tls: TlsConfig | None, *, allow_plaintext: bool = False
+    endpoint: str,
+    tls: TlsConfig | None,
+    *,
+    allow_plaintext: bool = False,
+    using_client_credentials: bool = False,
 ) -> None:
-    if tls is not None or allow_plaintext:
+    if tls is not None or (allow_plaintext and not using_client_credentials):
         return
     if os.name == "posix" and endpoint.startswith(("unix:", "unix-abstract:")):
         return
@@ -297,6 +301,10 @@ def _validate_bearer_transport(
     address = re.fullmatch(r"(?:\[([^]]+)\]|([^:]+))(?::[0-9]+)?", endpoint)
     if address and _is_loopback_host(address[1] or address[2]):
         return
+    if using_client_credentials:
+        raise SandboxError(
+            "OAuth client credentials require TLS for non-loopback gateway endpoints"
+        )
     raise SandboxError(
         "Bearer credentials require TLS for non-loopback gateway endpoints; "
         "set allow_plaintext_bearer=True to send a bearer token unencrypted"
@@ -781,7 +789,8 @@ class SandboxClient:
             _validate_bearer_transport(
                 endpoint,
                 tls,
-                allow_plaintext=allow_plaintext_bearer and client_credentials is None,
+                allow_plaintext=allow_plaintext_bearer,
+                using_client_credentials=client_credentials is not None,
             )
         self._endpoint = endpoint
         self._timeout = timeout
