@@ -121,7 +121,7 @@ with SandboxClient.from_active_cluster(client_credentials=auth) as client:
     print(client.health().version)
 ```
 
-Configure the issuer, client ID, and audience for your identity provider. Non-loopback gateway connections using client credentials require TLS. See [gateway authentication](https://docs.nvidia.com/openshell/latest/how-it-works/gateways/authentication) for setup.
+Configure the issuer, client ID, and audience for your identity provider. Non-loopback gateway connections using bearer authentication require TLS. See [gateway authentication](https://docs.nvidia.com/openshell/latest/how-it-works/gateways/authentication) for setup.
 
 ## Documentation
 

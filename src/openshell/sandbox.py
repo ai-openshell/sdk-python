@@ -11,6 +11,7 @@ import json
 import math
 import os
 import pathlib
+import re
 import sys
 import tempfile
 import threading
@@ -285,10 +286,18 @@ def _is_loopback_host(hostname: str | None) -> bool:
     return False
 
 
-def _is_local_grpc_endpoint(endpoint: str) -> bool:
-    if endpoint.startswith("unix:"):
-        return True
-    return _is_loopback_host(urlparse(f"//{endpoint}").hostname)
+def _validate_bearer_transport(endpoint: str, tls: TlsConfig | None) -> None:
+    if tls is not None:
+        return
+    if os.name == "posix" and endpoint.startswith(("unix:", "unix-abstract:")):
+        return
+    # Match the complete host[:port] target, including brackets for IPv6.
+    address = re.fullmatch(r"(?:\[([^]]+)\]|([^:]+))(?::[0-9]+)?", endpoint)
+    if address and _is_loopback_host(address[1] or address[2]):
+        return
+    raise SandboxError(
+        "Bearer credentials require TLS for non-loopback gateway endpoints"
+    )
 
 
 def _validate_oauth_url(name: str, raw: str) -> str:
@@ -735,15 +744,15 @@ class SandboxClient:
 
         Args:
             endpoint: host:port for the gateway gRPC service.
-            tls: mTLS material. None for a plaintext channel.
+            tls: TLS configuration. Required for bearer authentication on
+                non-loopback gateways. None for a plaintext channel.
             bearer_token: OIDC access token, or a zero-arg callable
                 returning the current token (called per RPC; supports
                 runtime refresh). Combines with `tls` — pass both when
                 the gateway uses mTLS for transport identity and OIDC
                 for user identity.
             client_credentials: renewable OAuth client-credentials provider.
-                Mutually exclusive with `bearer_token`. A non-loopback endpoint
-                requires `tls` so the acquired bearer is never sent in cleartext.
+                Mutually exclusive with `bearer_token`.
             timeout: default per-call timeout in seconds.
             cluster_name: optional friendly name for error messages.
             _bearer_close: internal — wired by `from_active_cluster`
@@ -757,14 +766,11 @@ class SandboxClient:
             raise SandboxError(
                 "bearer_token and client_credentials are mutually exclusive"
             )
-        if (
-            client_credentials is not None
-            and tls is None
-            and not _is_local_grpc_endpoint(endpoint)
-        ):
-            raise SandboxError(
-                "OAuth client credentials require TLS for non-loopback gateway endpoints"
-            )
+        provider = _normalize_bearer(
+            client_credentials if client_credentials is not None else bearer_token
+        )
+        if provider is not None:
+            _validate_bearer_transport(endpoint, tls)
         self._endpoint = endpoint
         self._timeout = timeout
         self._cluster_name = cluster_name
@@ -784,7 +790,6 @@ class SandboxClient:
                 ),
             )
             self._channel = grpc.secure_channel(endpoint, credentials)
-        provider = _normalize_bearer(client_credentials or bearer_token)
         if provider is not None:
             self._channel = grpc.intercept_channel(
                 self._channel,
@@ -807,6 +812,8 @@ class SandboxClient:
         client_credentials: ClientCredentialsAuth | None = None,
     ) -> SandboxClient:
         """Construct a `SandboxClient` from the active gateway's on-disk state.
+
+        Non-loopback OIDC gateways require HTTPS.
 
         Args:
             cluster: explicit gateway name; otherwise reads
@@ -836,7 +843,7 @@ class SandboxClient:
             client_credentials: renewable OAuth client-credentials provider.
                 Omitted issuer, client ID, audience, and scopes are filled from
                 the registered gateway metadata. This provider does not read or
-                write `oidc_token.json`. Remote plaintext gateways are rejected.
+                write `oidc_token.json`.
         """
         cluster_name = cluster or _resolve_active_cluster()
         gateway_dir = _xdg_config_home() / "openshell" / "gateways" / cluster_name
@@ -849,6 +856,8 @@ class SandboxClient:
             raise SandboxError(f"gateway '{cluster_name}' metadata missing endpoint")
         parsed = urlparse(metadata["gateway_endpoint"])
         host = parsed.hostname or "127.0.0.1"
+        if ":" in host:
+            host = f"[{host}]"
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
         endpoint = f"{host}:{port}"
 
@@ -883,6 +892,7 @@ class SandboxClient:
                 )
             client_credentials._apply_gateway_metadata(metadata, insecure=insecure)
         elif metadata.get("auth_mode") == "oidc":
+            _validate_bearer_transport(endpoint, tls)
             bearer_token, bearer_close = _make_cluster_bearer_provider(
                 gateway_dir,
                 cluster_name,
