@@ -1942,18 +1942,23 @@ def test_sandbox_client_sends_remote_plaintext_bearer_when_allowed(
     assert received_authorization == ["Bearer token"]
 
 
+@pytest.mark.parametrize(
+    "as_bearer", [False, True], ids=["client_credentials", "bearer_token"]
+)
 @pytest.mark.parametrize("allow_plaintext_bearer", [False, True])
 def test_allow_plaintext_bearer_does_not_apply_to_client_credentials(
-    monkeypatch: Any, allow_plaintext_bearer: bool
+    monkeypatch: Any, as_bearer: bool, allow_plaintext_bearer: bool
 ) -> None:
     def insecure_channel(_endpoint: str) -> Any:
         pytest.fail("plaintext channel must not be opened")
 
     monkeypatch.setattr(sandbox_module.grpc, "insecure_channel", insecure_channel)
+    auth = ClientCredentialsAuth(client_secret="secret")
     with pytest.raises(SandboxError, match="client credentials require TLS") as exc:
         SandboxClient(
             "gateway.example.com:50051",
-            client_credentials=ClientCredentialsAuth(client_secret="secret"),
+            client_credentials=None if as_bearer else auth,
+            bearer_token=auth if as_bearer else None,
             allow_plaintext_bearer=allow_plaintext_bearer,
         )
     assert "allow_plaintext_bearer" not in str(exc.value)

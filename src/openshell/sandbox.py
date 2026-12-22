@@ -767,8 +767,10 @@ class SandboxClient:
                 Mutually exclusive with `bearer_token`. Always requires `tls`
                 on a non-loopback gateway.
             allow_plaintext_bearer: when True, sends `bearer_token` to a
-                non-loopback gateway without TLS. Anyone on the network path
-                can read and reuse the token. Off by default.
+                non-loopback gateway without TLS. This option never applies
+                to `ClientCredentialsAuth`, even when passed as `bearer_token`.
+                Anyone on the network path can read and reuse a plaintext
+                token. Off by default.
             timeout: default per-call timeout in seconds.
             cluster_name: optional friendly name for error messages.
             _bearer_close: internal — wired by `from_active_cluster`
@@ -790,7 +792,10 @@ class SandboxClient:
                 endpoint,
                 tls,
                 allow_plaintext=allow_plaintext_bearer,
-                using_client_credentials=client_credentials is not None,
+                using_client_credentials=(
+                    client_credentials is not None
+                    or isinstance(bearer_token, ClientCredentialsAuth)
+                ),
             )
         self._endpoint = endpoint
         self._timeout = timeout
