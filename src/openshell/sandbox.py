@@ -286,8 +286,10 @@ def _is_loopback_host(hostname: str | None) -> bool:
     return False
 
 
-def _validate_bearer_transport(endpoint: str, tls: TlsConfig | None) -> None:
-    if tls is not None:
+def _validate_bearer_transport(
+    endpoint: str, tls: TlsConfig | None, *, allow_plaintext: bool = False
+) -> None:
+    if tls is not None or allow_plaintext:
         return
     if os.name == "posix" and endpoint.startswith(("unix:", "unix-abstract:")):
         return
@@ -296,7 +298,8 @@ def _validate_bearer_transport(endpoint: str, tls: TlsConfig | None) -> None:
     if address and _is_loopback_host(address[1] or address[2]):
         return
     raise SandboxError(
-        "Bearer credentials require TLS for non-loopback gateway endpoints"
+        "Bearer credentials require TLS for non-loopback gateway endpoints; "
+        "set allow_plaintext_bearer=True to send a bearer token unencrypted"
     )
 
 
@@ -736,6 +739,7 @@ class SandboxClient:
         tls: TlsConfig | None = None,
         bearer_token: str | Callable[[], str] | None = None,
         client_credentials: ClientCredentialsAuth | None = None,
+        allow_plaintext_bearer: bool = False,
         timeout: float = 30.0,
         cluster_name: str | None = None,
         _bearer_close: Callable[[], None] | None = None,
@@ -752,7 +756,11 @@ class SandboxClient:
                 the gateway uses mTLS for transport identity and OIDC
                 for user identity.
             client_credentials: renewable OAuth client-credentials provider.
-                Mutually exclusive with `bearer_token`.
+                Mutually exclusive with `bearer_token`. Always requires `tls`
+                on a non-loopback gateway.
+            allow_plaintext_bearer: when True, sends `bearer_token` to a
+                non-loopback gateway without TLS. Anyone on the network path
+                can read and reuse the token. Off by default.
             timeout: default per-call timeout in seconds.
             cluster_name: optional friendly name for error messages.
             _bearer_close: internal — wired by `from_active_cluster`
@@ -770,7 +778,11 @@ class SandboxClient:
             client_credentials if client_credentials is not None else bearer_token
         )
         if provider is not None:
-            _validate_bearer_transport(endpoint, tls)
+            _validate_bearer_transport(
+                endpoint,
+                tls,
+                allow_plaintext=allow_plaintext_bearer and client_credentials is None,
+            )
         self._endpoint = endpoint
         self._timeout = timeout
         self._cluster_name = cluster_name
@@ -810,10 +822,12 @@ class SandboxClient:
         write_back: bool = True,
         insecure: bool = False,
         client_credentials: ClientCredentialsAuth | None = None,
+        allow_plaintext_bearer: bool = False,
     ) -> SandboxClient:
         """Construct a `SandboxClient` from the active gateway's on-disk state.
 
-        Non-loopback OIDC gateways require HTTPS.
+        Non-loopback OIDC gateways require HTTPS unless
+        `allow_plaintext_bearer` is set.
 
         Args:
             cluster: explicit gateway name; otherwise reads
@@ -843,7 +857,11 @@ class SandboxClient:
             client_credentials: renewable OAuth client-credentials provider.
                 Omitted issuer, client ID, audience, and scopes are filled from
                 the registered gateway metadata. This provider does not read or
-                write `oidc_token.json`.
+                write `oidc_token.json`. Always requires an HTTPS gateway
+                unless the gateway is on loopback.
+            allow_plaintext_bearer: when True, sends the cached OIDC access
+                token to a non-loopback `http://` gateway. Anyone on the
+                network path can read and reuse the token. Off by default.
         """
         cluster_name = cluster or _resolve_active_cluster()
         gateway_dir = _xdg_config_home() / "openshell" / "gateways" / cluster_name
@@ -892,7 +910,9 @@ class SandboxClient:
                 )
             client_credentials._apply_gateway_metadata(metadata, insecure=insecure)
         elif metadata.get("auth_mode") == "oidc":
-            _validate_bearer_transport(endpoint, tls)
+            _validate_bearer_transport(
+                endpoint, tls, allow_plaintext=allow_plaintext_bearer
+            )
             bearer_token, bearer_close = _make_cluster_bearer_provider(
                 gateway_dir,
                 cluster_name,
@@ -906,6 +926,7 @@ class SandboxClient:
             tls=tls,
             bearer_token=bearer_token,
             client_credentials=client_credentials,
+            allow_plaintext_bearer=allow_plaintext_bearer,
             timeout=timeout,
             cluster_name=cluster_name,
             _bearer_close=bearer_close,
@@ -1800,6 +1821,7 @@ class Sandbox:
         write_back: bool = True,
         insecure: bool = False,
         client_credentials: ClientCredentialsAuth | None = None,
+        allow_plaintext_bearer: bool = False,
     ) -> None:
         """Bind a Sandbox context to the active gateway.
 
@@ -1807,8 +1829,8 @@ class Sandbox:
         `timeout`. Raise it for drivers that hold the delete open while the
         workload terminates.
 
-        OIDC kwargs (`auto_refresh`, `write_back`, `insecure`, and
-        `client_credentials`) forward
+        OIDC kwargs (`auto_refresh`, `write_back`, `insecure`,
+        `client_credentials`, and `allow_plaintext_bearer`) forward
         directly to `SandboxClient.from_active_cluster` and have the
         same semantics. They're surfaced on `Sandbox` so callers using
         the higher-level wrapper get parity with `SandboxClient` for
@@ -1831,6 +1853,7 @@ class Sandbox:
         self._write_back = write_back
         self._insecure = insecure
         self._client_credentials = client_credentials
+        self._allow_plaintext_bearer = allow_plaintext_bearer
         self._client: SandboxClient | None = None
         self._session: SandboxSession | None = None
 
@@ -1865,6 +1888,7 @@ class Sandbox:
             write_back=self._write_back,
             insecure=self._insecure,
             client_credentials=self._client_credentials,
+            allow_plaintext_bearer=self._allow_plaintext_bearer,
         )
         try:
             self._open_session(self._client)

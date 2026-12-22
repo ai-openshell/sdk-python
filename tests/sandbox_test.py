@@ -924,6 +924,38 @@ def test_from_active_cluster_requires_tls_for_remote_oidc(
         SandboxClient.from_active_cluster(auto_refresh=auto_refresh)
 
 
+def test_from_active_cluster_sends_remote_oidc_bearer_in_plaintext_when_allowed(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    _setup_gateway_dir(
+        tmp_path,
+        monkeypatch,
+        endpoint="http://gateway.example.com:8080",
+        auth_mode="oidc",
+        oidc_bundle={"access_token": "from-disk"},
+    )
+    with SandboxClient.from_active_cluster(
+        auto_refresh=False, allow_plaintext_bearer=True
+    ) as client:
+        assert _channel_is_intercepted(client._channel)
+
+
+def test_sandbox_forwards_allow_plaintext_bearer(monkeypatch: Any) -> None:
+    seen: dict[str, Any] = {}
+
+    def from_active_cluster(**kwargs: Any) -> Any:
+        seen.update(kwargs)
+        raise SandboxError("stop")
+
+    monkeypatch.setattr(SandboxClient, "from_active_cluster", from_active_cluster)
+    with (
+        pytest.raises(SandboxError, match="stop"),
+        sandbox_module.Sandbox(workspace="default", allow_plaintext_bearer=True),
+    ):
+        pass
+    assert seen["allow_plaintext_bearer"] is True
+
+
 def test_from_active_cluster_ignores_stale_token_when_auth_mode_not_oidc(
     tmp_path: Path,
     monkeypatch: Any,
@@ -1873,6 +1905,35 @@ def test_sandbox_client_rejects_bearer_auth_on_remote_plaintext(
     monkeypatch.setattr(sandbox_module.grpc, "insecure_channel", insecure_channel)
     with pytest.raises(SandboxError, match="require TLS"):
         SandboxClient("gateway.example.com:50051", **auth)
+
+
+@pytest.mark.parametrize(
+    "bearer_token", ["token", lambda: "token"], ids=["static-token", "token-provider"]
+)
+def test_sandbox_client_sends_remote_plaintext_bearer_when_allowed(
+    bearer_token: Any,
+) -> None:
+    with SandboxClient(
+        "gateway.example.com:50051",
+        bearer_token=bearer_token,
+        allow_plaintext_bearer=True,
+    ) as client:
+        assert _channel_is_intercepted(client._channel)
+
+
+def test_allow_plaintext_bearer_does_not_apply_to_client_credentials(
+    monkeypatch: Any,
+) -> None:
+    def insecure_channel(_endpoint: str) -> Any:
+        pytest.fail("plaintext channel must not be opened")
+
+    monkeypatch.setattr(sandbox_module.grpc, "insecure_channel", insecure_channel)
+    with pytest.raises(SandboxError, match="require TLS"):
+        SandboxClient(
+            "gateway.example.com:50051",
+            client_credentials=ClientCredentialsAuth(client_secret="secret"),
+            allow_plaintext_bearer=True,
+        )
 
 
 @pytest.mark.parametrize(
