@@ -120,6 +120,13 @@ class ProviderCredentialRefreshStrategy(int, metaclass=_enum_type_wrapper.EnumTy
     PROVIDER_CREDENTIAL_REFRESH_STRATEGY_GOOGLE_SERVICE_ACCOUNT_JWT: _ClassVar[ProviderCredentialRefreshStrategy]
     PROVIDER_CREDENTIAL_REFRESH_STRATEGY_AWS_STS_ASSUME_ROLE: _ClassVar[ProviderCredentialRefreshStrategy]
     PROVIDER_CREDENTIAL_REFRESH_STRATEGY_GITHUB_APP_INSTALLATION: _ClassVar[ProviderCredentialRefreshStrategy]
+    PROVIDER_CREDENTIAL_REFRESH_STRATEGY_OAUTH2_JWT_BEARER: _ClassVar[ProviderCredentialRefreshStrategy]
+
+class JwtBearerScopePlacement(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    JWT_BEARER_SCOPE_PLACEMENT_UNSPECIFIED: _ClassVar[JwtBearerScopePlacement]
+    JWT_BEARER_SCOPE_PLACEMENT_FORM: _ClassVar[JwtBearerScopePlacement]
+    JWT_BEARER_SCOPE_PLACEMENT_JWT: _ClassVar[JwtBearerScopePlacement]
 
 class ProviderProfileCategory(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -291,6 +298,10 @@ PROVIDER_CREDENTIAL_REFRESH_STRATEGY_OAUTH2_CLIENT_CREDENTIALS: ProviderCredenti
 PROVIDER_CREDENTIAL_REFRESH_STRATEGY_GOOGLE_SERVICE_ACCOUNT_JWT: ProviderCredentialRefreshStrategy
 PROVIDER_CREDENTIAL_REFRESH_STRATEGY_AWS_STS_ASSUME_ROLE: ProviderCredentialRefreshStrategy
 PROVIDER_CREDENTIAL_REFRESH_STRATEGY_GITHUB_APP_INSTALLATION: ProviderCredentialRefreshStrategy
+PROVIDER_CREDENTIAL_REFRESH_STRATEGY_OAUTH2_JWT_BEARER: ProviderCredentialRefreshStrategy
+JWT_BEARER_SCOPE_PLACEMENT_UNSPECIFIED: JwtBearerScopePlacement
+JWT_BEARER_SCOPE_PLACEMENT_FORM: JwtBearerScopePlacement
+JWT_BEARER_SCOPE_PLACEMENT_JWT: JwtBearerScopePlacement
 PROVIDER_PROFILE_CATEGORY_UNSPECIFIED: ProviderProfileCategory
 PROVIDER_PROFILE_CATEGORY_OTHER: ProviderProfileCategory
 PROVIDER_PROFILE_CATEGORY_INFERENCE: ProviderProfileCategory
@@ -1861,7 +1872,7 @@ class ProviderCredentialRefreshOutput(_message.Message):
     def __init__(self, output: _Optional[str] = ..., credential: _Optional[str] = ...) -> None: ...
 
 class ProviderCredentialRefresh(_message.Message):
-    __slots__ = ("strategy", "token_url", "scopes", "refresh_before", "max_lifetime", "material", "additional_outputs")
+    __slots__ = ("strategy", "token_url", "scopes", "refresh_before", "max_lifetime", "material", "additional_outputs", "audience", "scope_placement")
     STRATEGY_FIELD_NUMBER: _ClassVar[int]
     TOKEN_URL_FIELD_NUMBER: _ClassVar[int]
     SCOPES_FIELD_NUMBER: _ClassVar[int]
@@ -1869,6 +1880,8 @@ class ProviderCredentialRefresh(_message.Message):
     MAX_LIFETIME_FIELD_NUMBER: _ClassVar[int]
     MATERIAL_FIELD_NUMBER: _ClassVar[int]
     ADDITIONAL_OUTPUTS_FIELD_NUMBER: _ClassVar[int]
+    AUDIENCE_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_PLACEMENT_FIELD_NUMBER: _ClassVar[int]
     strategy: ProviderCredentialRefreshStrategy
     token_url: str
     scopes: _containers.RepeatedScalarFieldContainer[str]
@@ -1876,7 +1889,9 @@ class ProviderCredentialRefresh(_message.Message):
     max_lifetime: _duration_pb2.Duration
     material: _containers.RepeatedCompositeFieldContainer[ProviderCredentialRefreshMaterial]
     additional_outputs: _containers.RepeatedCompositeFieldContainer[ProviderCredentialRefreshOutput]
-    def __init__(self, strategy: _Optional[_Union[ProviderCredentialRefreshStrategy, str]] = ..., token_url: _Optional[str] = ..., scopes: _Optional[_Iterable[str]] = ..., refresh_before: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., max_lifetime: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., material: _Optional[_Iterable[_Union[ProviderCredentialRefreshMaterial, _Mapping]]] = ..., additional_outputs: _Optional[_Iterable[_Union[ProviderCredentialRefreshOutput, _Mapping]]] = ...) -> None: ...
+    audience: str
+    scope_placement: JwtBearerScopePlacement
+    def __init__(self, strategy: _Optional[_Union[ProviderCredentialRefreshStrategy, str]] = ..., token_url: _Optional[str] = ..., scopes: _Optional[_Iterable[str]] = ..., refresh_before: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., max_lifetime: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., material: _Optional[_Iterable[_Union[ProviderCredentialRefreshMaterial, _Mapping]]] = ..., additional_outputs: _Optional[_Iterable[_Union[ProviderCredentialRefreshOutput, _Mapping]]] = ..., audience: _Optional[str] = ..., scope_placement: _Optional[_Union[JwtBearerScopePlacement, str]] = ...) -> None: ...
 
 class ProviderCredentialRefreshStatus(_message.Message):
     __slots__ = ("provider", "provider_id", "credential_key", "strategy", "status", "expiration_time", "next_refresh_time", "last_refresh_time", "last_error", "recovery_action", "failure_code", "provider_error_subtype", "last_error_time", "material_secrets")
