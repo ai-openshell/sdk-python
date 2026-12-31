@@ -25,12 +25,15 @@ from google.protobuf.struct_pb2 import Struct
 
 import openshell.sandbox as sandbox_module
 from openshell._proto import openshell_pb2, openshell_pb2_grpc
+from openshell.errors import GatewayError
 from openshell.mutations import DeletionOutcome
 from openshell.sandbox import (
     _OIDC_TOKEN_EXPIRY_GRACE_SECONDS,
     _PYTHON_CLOUDPICKLE_BOOTSTRAP,
     _SANDBOX_PYTHON_BIN,
     ClientCredentialsAuth,
+    ExecChunk,
+    ExecResult,
     Page,
     Pager,
     Sandbox,
@@ -460,6 +463,8 @@ class _RoutingGateway(openshell_pb2_grpc.OpenShellServicer):
         self.fail = fail
         self.wanted_owner: list[str] = []
         self.routes: list[str] = []
+        self.requests: list[openshell_pb2.ExecSandboxRequest] = []
+        self.piped: list[openshell_pb2.ExecSandboxRequest] = []
 
     def GetSandbox(self, request, context):
         _ = request
@@ -470,7 +475,16 @@ class _RoutingGateway(openshell_pb2_grpc.OpenShellServicer):
         return openshell_pb2.SandboxResponse()
 
     def ExecSandbox(self, request, context):
-        _ = request
+        self.requests.append(request)
+        yield from self._run(context)
+
+    def ExecSandboxInteractive(self, request_iterator, context):
+        request = next(request_iterator).start
+        request.stdin = b"".join(item.stdin for item in request_iterator)
+        self.piped.append(request)
+        yield from self._run(context)
+
+    def _run(self, context):
         route = dict(context.invocation_metadata()).get("x-openshell-replica", "")
         self.routes.append(route)
         if route and self.reject_routed is not None:
@@ -487,12 +501,16 @@ class _RoutingGateway(openshell_pb2_grpc.OpenShellServicer):
 
 @contextlib.contextmanager
 def _routing_client(gateway: _RoutingGateway) -> Generator[SandboxClient]:
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
+    server = grpc.server(
+        futures.ThreadPoolExecutor(max_workers=2),
+        # The gateway's limit.
+        options=(("grpc.max_receive_message_length", 1 << 20),),
+    )
     openshell_pb2_grpc.add_OpenShellServicer_to_server(gateway, server)
     port = server.add_insecure_port("127.0.0.1:0")
     server.start()
     try:
-        with SandboxClient(f"127.0.0.1:{port}", timeout=5) as client:
+        with SandboxClient(f"127.0.0.1:{port}", timeout=30) as client:
             yield client
     finally:
         server.stop(None)
@@ -538,6 +556,131 @@ def test_exec_does_not_retry_gateway_errors() -> None:
         client.exec("box", ["true"], workspace="default")
 
     assert gateway.routes == ["openshell-1"]
+
+
+def test_exec_sends_stdin_above_the_message_limit() -> None:
+    gateway = _RoutingGateway("")
+    stdin = os.urandom(3 << 20)
+    request_id = str(uuid.uuid4())
+    with _routing_client(gateway) as client:
+        result = client.exec(
+            "box",
+            ["cat"],
+            workspace="default",
+            workdir="/work",
+            env={"KEY": "value"},
+            stdin=stdin,
+            timeout_seconds=3,
+            no_login_shell=True,
+            request_id=request_id,
+        )
+
+    assert (result.exit_code, result.stdout) == (0, "ok")
+    assert gateway.requests == []
+    (request,) = gateway.piped
+    assert request.stdin == stdin
+    assert _request_workspace(request) == "default"
+    assert request.sandbox == "box"
+    assert list(request.command) == ["cat"]
+    assert request.workdir == "/work"
+    assert dict(request.environment) == {"KEY": "value"}
+    assert request.execution_timeout.seconds == 3
+    assert request.no_login_shell
+    assert request.request_id == request_id
+    assert not request.tty
+
+
+def test_exec_pipes_stdin_only_when_the_request_exceeds_the_limit() -> None:
+    gateway = _RoutingGateway("")
+    with _routing_client(gateway) as client:
+        client.exec("box", ["cat"], workspace="default", stdin=b"x" * (1 << 19))
+        overhead = gateway.requests[0].ByteSize() - (1 << 19)
+        fits = (1 << 20) - overhead
+        client.exec("box", ["cat"], workspace="default", stdin=b"x" * fits)
+        client.exec("box", ["cat"], workspace="default", stdin=b"x" * (fits + 1))
+
+    assert [request.ByteSize() for request in gateway.requests[1:]] == [1 << 20]
+    assert [len(request.stdin) for request in gateway.piped] == [fits + 1]
+
+
+def test_exec_rejects_stdin_above_4_mib_before_rpc() -> None:
+    gateway = _RoutingGateway("")
+    with _routing_client(gateway) as client:
+        client.exec("box", ["cat"], workspace="default", stdin=b"x" * (4 << 20))
+        with pytest.raises(SandboxError, match="4194305 bytes"):
+            client.exec(
+                "box", ["cat"], workspace="default", stdin=b"x" * ((4 << 20) + 1)
+            )
+
+    assert len(gateway.piped) == 1
+    assert gateway.requests == []
+
+
+def test_exec_leaves_an_oversized_environment_to_the_gateway() -> None:
+    gateway = _RoutingGateway("")
+    with _routing_client(gateway) as client, pytest.raises(GatewayError) as error:
+        client.exec(
+            "box",
+            ["cat"],
+            workspace="default",
+            env={"KEY": "x" * (1 << 20)},
+            stdin=b"x",
+        )
+
+    assert error.value.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
+    assert gateway.piped == []
+
+
+def test_exec_resends_all_stdin_when_owner_route_is_empty() -> None:
+    gateway = _RoutingGateway("openshell-1", reject_routed="")
+    stdin = os.urandom(2 << 20)
+    with _routing_client(gateway) as client:
+        result = client.exec("box", ["cat"], workspace="default", stdin=stdin)
+
+    assert result.stdout == "ok"
+    assert gateway.routes == ["openshell-1", ""]
+    assert [request.stdin == stdin for request in gateway.piped] == [True, True]
+
+
+def test_exec_with_large_stdin_maps_gateway_errors() -> None:
+    gateway = _RoutingGateway("", fail="supervisor not connected")
+    with (
+        _routing_client(gateway) as client,
+        pytest.raises(GatewayError, match="supervisor not connected"),
+    ):
+        client.exec("box", ["cat"], workspace="default", stdin=b"x" * (2 << 20))
+
+
+def test_exec_yields_output_before_all_stdin_is_sent() -> None:
+    class HeadGateway(_RoutingGateway):
+        finish = threading.Event()
+
+        def ExecSandboxInteractive(self, request_iterator, context):
+            _ = context
+            next(request_iterator)
+            first = next(request_iterator).stdin
+            yield openshell_pb2.ExecSandboxEvent(
+                stdout=openshell_pb2.ExecSandboxStdout(data=first)
+            )
+            assert self.finish.wait(5)
+            # Like `head`, exit without reading the rest.
+            yield openshell_pb2.ExecSandboxEvent(
+                exit=openshell_pb2.ExecSandboxExit(exit_code=0)
+            )
+
+    gateway = HeadGateway("")
+    with _routing_client(gateway) as client:
+        events = client.exec_stream(
+            "box", ["head"], workspace="default", stdin=b"x" * (4 << 20)
+        )
+        chunk = next(events)
+        gateway.finish.set()
+        (result,) = events
+
+    assert isinstance(chunk, ExecChunk)
+    assert isinstance(result, ExecResult)
+    assert result.exit_code == 0
+    assert result.stdout.encode() == chunk.data
 
 
 def _template_client_with_fake_stub(stub: object) -> SandboxTemplateClient:

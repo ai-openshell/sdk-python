@@ -101,6 +101,8 @@ with Sandbox(
 
 `exec()` returns an `ExecResult` with `stdout`, `stderr`, and `exit_code`. With `stream_output=True`, it also prints output as it arrives.
 
+Pass up to 4 MiB of input with `stdin`. A command that exits without reading all of it still returns its normal result.
+
 ### Authenticate service automation
 
 For an OIDC gateway that supports the OAuth client credentials flow, supply a renewable authentication provider:

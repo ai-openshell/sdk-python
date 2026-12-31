@@ -132,7 +132,9 @@ class _ErrorMappingStream:
 
 
 class _ErrorMappingInterceptor(
-    grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClientInterceptor
+    grpc.UnaryUnaryClientInterceptor,
+    grpc.UnaryStreamClientInterceptor,
+    grpc.StreamStreamClientInterceptor,
 ):
     def intercept_unary_unary(self, continuation, client_call_details, request):
         call = continuation(client_call_details, request)
@@ -143,6 +145,11 @@ class _ErrorMappingInterceptor(
 
     def intercept_unary_stream(self, continuation, client_call_details, request):
         return _ErrorMappingStream(continuation(client_call_details, request))
+
+    def intercept_stream_stream(
+        self, continuation, client_call_details, request_iterator
+    ):
+        return _ErrorMappingStream(continuation(client_call_details, request_iterator))
 
 
 def _error_mapping_channel(channel):

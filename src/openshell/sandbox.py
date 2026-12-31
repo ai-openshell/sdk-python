@@ -46,6 +46,11 @@ _PAGER_MAX_CONSUMED_TOKEN_BYTES = 1 << 20
 _OWNER_REPLICA_HEADER = "x-openshell-owner"
 _OWNER_REQUEST_HEADER = "x-openshell-want-owner"
 _ROUTE_REPLICA_HEADER = "x-openshell-replica"
+# The gateway rejects gRPC messages above this size.
+_EXEC_MESSAGE_LIMIT = 1 << 20
+# Both match the CLI and the Go SDK.
+_EXEC_STDIN_LIMIT = 4 << 20
+_EXEC_STDIN_FRAME = 4 << 10
 # Notice a connection that died without a FIN or RST, so that calls fail and the
 # channel reconnects. The interval and timeout match the Go SDK. The gateway
 # pings every 20 seconds, which resets this timer on a healthy connection.
@@ -170,6 +175,21 @@ def _get_sandbox_request(name: str, workspace: str) -> openshell_pb2.GetSandboxR
     return openshell_pb2.GetSandboxRequest(
         workspace_scope=_workspace_scope(workspace), name=name
     )
+
+
+def _exec_input(
+    request: openshell_pb2.ExecSandboxRequest,
+) -> Iterator[openshell_pb2.ExecSandboxInput]:
+    """Split an exec request into a start message and stdin frames."""
+    stdin = request.stdin
+    start = openshell_pb2.ExecSandboxRequest()
+    start.CopyFrom(request)
+    start.ClearField("stdin")
+    yield openshell_pb2.ExecSandboxInput(start=start)
+    for offset in range(0, len(stdin), _EXEC_STDIN_FRAME):
+        yield openshell_pb2.ExecSandboxInput(
+            stdin=stdin[offset : offset + _EXEC_STDIN_FRAME]
+        )
 
 
 def _all_workspaces_scope() -> datamodel_pb2.WorkspaceSelector:
@@ -1391,8 +1411,16 @@ class SandboxClient:
         no_login_shell: bool = False,
         request_id: str | None = None,
     ) -> Iterator[ExecChunk | ExecResult]:
+        """Run a command, yielding its output and then its result.
+
+        `stdin` can be up to 4 MiB.
+        """
         if not command:
             raise SandboxError("command must not be empty")
+        if stdin and len(stdin) > _EXEC_STDIN_LIMIT:
+            raise SandboxError(
+                f"stdin is {len(stdin)} bytes; the limit is {_EXEC_STDIN_LIMIT}"
+            )
 
         if request_id is not None:
             try:
@@ -1474,14 +1502,22 @@ class SandboxClient:
         workspace: str,
         timeout: float,
     ) -> Iterator[openshell_pb2.ExecSandboxEvent]:
-        """Open ExecSandbox on the owner replica, retrying once unrouted."""
+        """Open the exec on the owner replica, retrying once unrouted."""
+        size = request.ByteSize()
+        # Without a TTY, ExecSandboxInteractive runs the command the same way
+        # but takes stdin in frames. Only stdin can be split off.
+        piped = size > _EXEC_MESSAGE_LIMIT >= size - len(request.stdin)
+
+        def call(**kwargs: Any) -> Iterator[openshell_pb2.ExecSandboxEvent]:
+            if piped:
+                return self._stub.ExecSandboxInteractive(
+                    _exec_input(request), timeout=timeout, **kwargs
+                )
+            return self._stub.ExecSandbox(request, timeout=timeout, **kwargs)
+
         owner = self._owner_of(workspace, request.sandbox)
         if owner:
-            events = self._stub.ExecSandbox(
-                request,
-                timeout=timeout,
-                metadata=((_ROUTE_REPLICA_HEADER, owner),),
-            )
+            events = call(metadata=((_ROUTE_REPLICA_HEADER, owner),))
             try:
                 first = next(events, None)
             except grpc.RpcError as error:
@@ -1493,7 +1529,7 @@ class SandboxClient:
                     yield first
                 yield from events
                 return
-        yield from self._stub.ExecSandbox(request, timeout=timeout)
+        yield from call()
 
     def exec(
         self,
