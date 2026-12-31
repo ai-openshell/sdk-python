@@ -1428,6 +1428,151 @@ def test_refresher_reraises_invalid_grant_without_peer_rotation(
     assert len(posts) == 1
 
 
+def test_refresher_does_not_retry_rejected_refresh_token_until_new_login(
+    tmp_path: Path,
+) -> None:
+    """After invalid_grant, subsequent RPCs must not keep posting the same
+    rejected refresh_token to the IdP until a new login replaces oidc_token.json."""
+    import httpx as _httpx
+    import pytest as _pytest
+
+    _write_bundle(tmp_path, access_token="old", expires_at=1, refresh_token="r1")
+    posts: list[bytes] = []
+
+    def handler(request: _httpx.Request) -> _httpx.Response:
+        if request.url.path.endswith("/.well-known/openid-configuration"):
+            return _httpx.Response(
+                200,
+                json={
+                    "issuer": DEFAULT_ISSUER,
+                    "token_endpoint": DEFAULT_TOKEN_ENDPOINT,
+                },
+            )
+        posts.append(bytes(request.content))
+        return _httpx.Response(400, json={"error": "invalid_grant"})
+
+    r = _OidcRefresher(tmp_path, "g", write_back=False)
+    _install_mock_transport(r, _httpx.MockTransport(handler))
+
+    with _pytest.raises(SandboxError, match="Re-authenticate"):
+        r.current_access_token()
+    assert len(posts) == 1
+
+    # Repeated calls while disk still holds r1 fail locally without hitting the IdP.
+    with _pytest.raises(SandboxError, match="Re-authenticate"):
+        r.current_access_token()
+    with _pytest.raises(SandboxError, match="Re-authenticate"):
+        r.current_access_token()
+    assert len(posts) == 1
+
+    # Once a new CLI login writes a fresh bundle, the same client recovers immediately.
+    _write_bundle(
+        tmp_path,
+        access_token="a-relogged",
+        expires_at=int(time.time()) + 3600,
+        refresh_token="r2",
+    )
+    assert r.current_access_token() == "a-relogged"
+    assert len(posts) == 1
+
+
+def test_refresher_remembers_both_original_and_peer_rejected_tokens(
+    tmp_path: Path,
+) -> None:
+    """If both the original refresh_token and a peer-rotated retry receive
+    invalid_grant, neither is retried on later calls, while a newer non-rejected
+    refresh_token written by a fresh login is accepted even if already due."""
+    import httpx as _httpx
+    import pytest as _pytest
+
+    _write_bundle(tmp_path, access_token="old", expires_at=10, refresh_token="r1")
+    posts: list[bytes] = []
+
+    def handler(request: _httpx.Request) -> _httpx.Response:
+        if request.url.path.endswith("/.well-known/openid-configuration"):
+            return _httpx.Response(
+                200,
+                json={
+                    "issuer": DEFAULT_ISSUER,
+                    "token_endpoint": DEFAULT_TOKEN_ENDPOINT,
+                },
+            )
+        body = bytes(request.content)
+        posts.append(body)
+        if b"refresh_token=r1" in body:
+            _write_bundle(
+                tmp_path, access_token="peer", expires_at=20, refresh_token="r2"
+            )
+            return _httpx.Response(400, json={"error": "invalid_grant"})
+        if b"refresh_token=r2" in body:
+            return _httpx.Response(400, json={"error": "invalid_grant"})
+        return _httpx.Response(
+            200,
+            json={
+                "access_token": "a-recovered",
+                "refresh_token": "r4",
+                "expires_in": 3600,
+            },
+        )
+
+    r = _OidcRefresher(tmp_path, "g", write_back=False)
+    _install_mock_transport(r, _httpx.MockTransport(handler))
+
+    with _pytest.raises(SandboxError, match="Re-authenticate"):
+        r.current_access_token()
+    assert len(posts) == 2
+
+    # Disk still holds rejected r2; next call must not contact the IdP again.
+    with _pytest.raises(SandboxError, match="Re-authenticate"):
+        r.current_access_token()
+    assert len(posts) == 2
+
+    # A new login writes a different, due refresh_token (even with an earlier expires_at).
+    _write_bundle(tmp_path, access_token="due", expires_at=5, refresh_token="r3")
+    assert r.current_access_token() == "a-recovered"
+    assert len(posts) == 3
+    assert b"refresh_token=r3" in posts[2]
+
+
+def test_refresher_still_retries_after_transient_error(tmp_path: Path) -> None:
+    """Transient HTTP errors (e.g. 503) do not mark the refresh_token rejected."""
+    import httpx as _httpx
+    import pytest as _pytest
+
+    _write_bundle(tmp_path, access_token="old", expires_at=1, refresh_token="r1")
+    attempts = 0
+
+    def handler(request: _httpx.Request) -> _httpx.Response:
+        nonlocal attempts
+        if request.url.path.endswith("/.well-known/openid-configuration"):
+            return _httpx.Response(
+                200,
+                json={
+                    "issuer": DEFAULT_ISSUER,
+                    "token_endpoint": DEFAULT_TOKEN_ENDPOINT,
+                },
+            )
+        attempts += 1
+        if attempts == 1:
+            return _httpx.Response(503, text="service unavailable")
+        return _httpx.Response(
+            200,
+            json={
+                "access_token": "a-after-503",
+                "refresh_token": "r2",
+                "expires_in": 3600,
+            },
+        )
+
+    r = _OidcRefresher(tmp_path, "g", write_back=False)
+    _install_mock_transport(r, _httpx.MockTransport(handler))
+
+    with _pytest.raises(SandboxError, match="HTTP 503"):
+        r.current_access_token()
+    assert r.current_access_token() == "a-after-503"
+    assert attempts == 2
+
+
 def test_refresher_exchanges_refresh_token_when_stale(tmp_path: Path) -> None:
     """When both memory and disk are stale, do the OAuth2 refresh exchange."""
     _write_bundle(tmp_path, access_token="old", expires_at=1)

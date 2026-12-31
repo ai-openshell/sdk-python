@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import errno
+import hashlib
 import ipaddress
 import json
 import math
@@ -2400,6 +2401,14 @@ class _OidcRefresher:
         self._lock = threading.Lock()
         self._bundle: dict | None = None
         self._token_endpoint: str | None = None
+        # SHA-256 digests of the two most recently rejected refresh tokens
+        # (covering both the initial request and a peer-rotated retry) so
+        # repeated RPCs stop hammering the IdP until a new login replaces the
+        # token on disk.
+        self._rejected_refresh_tokens: tuple[bytes | None, bytes | None] = (
+            None,
+            None,
+        )
         # Single httpx.Client serves both discovery (unauthenticated
         # GET) and refresh (POST with form-encoded body) — they share
         # the same security posture.
@@ -2463,7 +2472,25 @@ class _OidcRefresher:
             # bundle has already rotated past the on-disk one and must
             # NOT be clobbered by the older disk copy.
             disk = _read_oidc_token_bundle(self._gateway_dir)
-            if disk is not None and self._expiry(disk) > self._expiry(self._bundle):
+            bundle_rejected = self._is_rejected_refresh_token(
+                self._bundle.get("refresh_token")
+            )
+            disk_refresh_token = disk.get("refresh_token") if disk is not None else None
+            adopt_disk = disk is not None and (
+                self._expiry(disk) > self._expiry(self._bundle)
+                or (
+                    bundle_rejected
+                    and (
+                        self._is_fresh(disk)
+                        or (
+                            isinstance(disk_refresh_token, str)
+                            and bool(disk_refresh_token)
+                            and not self._is_rejected_refresh_token(disk_refresh_token)
+                        )
+                    )
+                )
+            )
+            if adopt_disk and disk is not None:
                 # If the issuer changed under us, the cached token
                 # endpoint no longer applies — force re-discovery.
                 if _normalize_issuer(disk) != _normalize_issuer(self._bundle):
@@ -2471,6 +2498,13 @@ class _OidcRefresher:
                 self._bundle = disk
                 if self._is_fresh(disk):
                     return disk["access_token"]
+            if self._is_rejected_refresh_token(self._bundle.get("refresh_token")):
+                raise _InvalidGrantError(
+                    f"OIDC token refresh failed for gateway "
+                    f"'{self._cluster_name}': refresh token was previously "
+                    f"rejected with invalid_grant. Re-authenticate with: "
+                    f"openshell gateway login"
+                )
             # Truly stale; refresh against the IdP using the freshest
             # bundle we have (disk if it was newer, else in-memory).
             try:
@@ -2489,6 +2523,24 @@ class _OidcRefresher:
                 self._write_to_disk(self._bundle)
             return self._bundle["access_token"]
 
+    @staticmethod
+    def _refresh_token_digest(refresh_token: object) -> bytes | None:
+        if not isinstance(refresh_token, str) or not refresh_token:
+            return None
+        return hashlib.sha256(refresh_token.encode("utf-8")).digest()
+
+    def _is_rejected_refresh_token(self, refresh_token: object) -> bool:
+        digest = self._refresh_token_digest(refresh_token)
+        return digest is not None and digest in self._rejected_refresh_tokens
+
+    def _record_rejected_refresh_token(self, refresh_token: object) -> None:
+        digest = self._refresh_token_digest(refresh_token)
+        if digest is not None:
+            self._rejected_refresh_tokens = (
+                digest,
+                self._rejected_refresh_tokens[0],
+            )
+
     def _recover_from_invalid_grant(
         self, attempted: dict, exc: _InvalidGrantError
     ) -> dict:
@@ -2503,13 +2555,20 @@ class _OidcRefresher:
         re-raise so the caller sees the re-authenticate hint.
         """
         disk = _read_oidc_token_bundle(self._gateway_dir)
-        if disk is None or disk.get("refresh_token") == attempted.get("refresh_token"):
-            # No peer rotation — the refresh_token really is dead.
+        if disk is None:
+            raise exc
+        if self._is_fresh(disk):
+            if _normalize_issuer(disk) != _normalize_issuer(attempted):
+                self._token_endpoint = None
+            return disk
+        if disk.get("refresh_token") == attempted.get(
+            "refresh_token"
+        ) or self._is_rejected_refresh_token(disk.get("refresh_token")):
+            # No peer rotation (or disk holds a token already rejected by the
+            # IdP) — the refresh_token really is dead.
             raise exc
         if _normalize_issuer(disk) != _normalize_issuer(attempted):
             self._token_endpoint = None
-        if self._is_fresh(disk):
-            return disk
         # Single retry with the peer's rotated token; a second
         # _InvalidGrantError here propagates (no further retry).
         return self._refresh(disk)
@@ -2651,6 +2710,7 @@ class _OidcRefresher:
             # caller can retry once with a peer-rotated bundle (a lost
             # cross-process rotation race) before surfacing the failure.
             if error_code == "invalid_grant":
+                self._record_rejected_refresh_token(refresh_token)
                 raise _InvalidGrantError(message)
             raise SandboxError(message)
         try:
