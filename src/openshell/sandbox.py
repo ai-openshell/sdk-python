@@ -1852,6 +1852,10 @@ class Sandbox:
     ) -> None:
         """Bind a Sandbox context to the active gateway.
 
+        With `delete_on_exit`, a sandbox this context created is also deleted
+        when entering the context fails, for example when it does not become
+        ready in time. An existing sandbox is kept in that case.
+
         `delete_timeout_seconds` bounds the delete RPC on exit and defaults to
         `timeout`. Raise it for drivers that hold the delete open while the
         workload terminates.
@@ -1920,14 +1924,21 @@ class Sandbox:
         try:
             self._open_session(self._client)
         except BaseException:
-            # Python skips __exit__ when __enter__ raises, so release here
-            # and keep the original error even if the close fails.
+            # Python skips __exit__ when __enter__ raises, so clean up here
+            # and keep the original error even if the cleanup fails. Delete
+            # only a sandbox this context created, never an attached one.
             with contextlib.suppress(Exception):
-                self._release()
+                if self._sandbox_input is None:
+                    self._cleanup()
+                else:
+                    self._release()
             raise
         return self
 
     def _open_session(self, client: SandboxClient) -> None:
+        # Forget the session of an earlier entry, so that a failure here
+        # cannot delete that sandbox.
+        self._session = None
         if self._sandbox_input is None and self._workload_template is not None:
             self._session = client.create_session_from_template(
                 workspace=self._workspace,
@@ -1967,6 +1978,9 @@ class Sandbox:
             client.close()
 
     def __exit__(self, *args: object) -> None:
+        self._cleanup()
+
+    def _cleanup(self) -> None:
         try:
             if (
                 self._delete_on_exit
