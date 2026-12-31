@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import codecs
 import contextlib
 import errno
 import ipaddress
@@ -1510,6 +1511,10 @@ class SandboxClient:
         request_id: str | None = None,
     ) -> ExecResult:
         result: ExecResult | None = None
+        # Jupyter's output streams and io.StringIO have no buffer and take only
+        # text. A character can be split between two chunks.
+        new_decoder = codecs.getincrementaldecoder("utf-8")
+        decoders = {name: new_decoder("replace") for name in ("stdout", "stderr")}
         for item in self.exec_stream(
             sandbox,
             command,
@@ -1522,14 +1527,19 @@ class SandboxClient:
             request_id=request_id,
         ):
             if stream_output and isinstance(item, ExecChunk):
-                if item.stream == "stdout":
-                    sys.stdout.buffer.write(item.data)
-                    sys.stdout.flush()
+                output = sys.stdout if item.stream == "stdout" else sys.stderr
+                buffer = getattr(output, "buffer", None)
+                if buffer is not None:
+                    buffer.write(item.data)
                 else:
-                    sys.stderr.buffer.write(item.data)
-                    sys.stderr.flush()
+                    output.write(decoders[item.stream].decode(item.data))
+                output.flush()
             if isinstance(item, ExecResult):
                 result = item
+        for name, decoder in decoders.items():
+            if rest := decoder.decode(b"", final=True):
+                getattr(sys, name).write(rest)
+                getattr(sys, name).flush()
         if result is None:
             raise SandboxError("ExecSandbox did not return a result")
         return result
