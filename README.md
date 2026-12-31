@@ -45,7 +45,7 @@ with Sandbox(workspace="default") as sandbox:
         raise RuntimeError(result.stderr)
 ```
 
-`Sandbox` creates a sandbox, waits for readiness, and deletes it when the context exits. This example uses the gateway's default workload image and the `default` workspace.
+`Sandbox` creates a sandbox, waits for readiness, and deletes it when the context exits. If the sandbox does not become ready, it is deleted too, unless you set `delete_on_exit=False`. This example uses the gateway's default workload image and the `default` workspace.
 
 ## Usage examples
 

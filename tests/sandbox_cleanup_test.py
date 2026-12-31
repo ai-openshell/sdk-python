@@ -7,13 +7,22 @@ import time
 from concurrent import futures
 from contextlib import nullcontext
 from types import SimpleNamespace
+from typing import cast
 
 import grpc
 import pytest
 
 from openshell._proto import openshell_pb2
 from openshell.errors import GatewayError
-from openshell.sandbox import Sandbox, SandboxClient
+from openshell.sandbox import (
+    DeletionOutcome,
+    DeletionResult,
+    Sandbox,
+    SandboxClient,
+    SandboxRef,
+    SandboxSession,
+    SandboxStatusRef,
+)
 
 
 @pytest.fixture
@@ -199,19 +208,30 @@ def test_context_cleanup_delete_timeout_is_opt_in(
     assert managed._session is None
 
 
-class _EntryFailureClient:
-    """Fails the named client call and records close()."""
+_SANDBOX = SandboxRef(
+    id="sandbox-1",
+    name="s1",
+    workspace="default",
+    status=SandboxStatusRef(phase=0, current_policy_version=0),
+)
 
-    def __init__(self, fail_at, close_error=None):
+
+class _EntryFailureClient:
+    """Fails the named client call and records delete(), wait_deleted(), close()."""
+
+    def __init__(self, fail_at, close_error=None, delete_error=None, error=None):
         self.fail_at = fail_at
         self.close_error = close_error
+        self.delete_error = delete_error
         self.closed = 0
-        self.error = RuntimeError(f"{fail_at} failed")
+        self.deleted = []
+        self.waited = []
+        self.error = error or RuntimeError(f"{fail_at} failed")
 
     def _step(self, name):
         if name == self.fail_at:
             raise self.error
-        return SimpleNamespace(sandbox=SimpleNamespace(name="s1"))
+        return SandboxSession(cast("SandboxClient", self), _SANDBOX)
 
     def create_session(self, **_kwargs):
         return self._step("create_session")
@@ -224,7 +244,16 @@ class _EntryFailureClient:
 
     def wait_ready(self, *_args, **_kwargs):
         self._step("wait_ready")
-        return SimpleNamespace(name="s1", workspace="default")
+        return _SANDBOX
+
+    def delete(self, name, **kwargs):
+        self.deleted.append((name, kwargs))
+        if self.delete_error is not None:
+            raise self.delete_error
+        return DeletionResult(DeletionOutcome.ACCEPTED, "sandbox-1")
+
+    def wait_deleted(self, name, **kwargs):
+        self.waited.append((name, kwargs))
 
     def close(self):
         self.closed += 1
@@ -274,6 +303,101 @@ def test_context_entry_failure_keeps_original_error_when_close_fails(monkeypatch
     assert client.closed == 1
     assert managed._client is None
     assert managed._session is None
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"workload_template": "t"}])
+@pytest.mark.parametrize("error", [RuntimeError("not ready"), KeyboardInterrupt()])
+def test_context_entry_failure_deletes_created_sandbox(monkeypatch, kwargs, error):
+    client = _EntryFailureClient("wait_ready", error=error)
+    _use_client(monkeypatch, client)
+    managed = Sandbox(workspace="default", delete_timeout_seconds=7, **kwargs)
+
+    with pytest.raises(type(error)) as observed, managed:
+        pass
+
+    assert observed.value is error
+    assert client.deleted == [
+        (
+            "s1",
+            {"workspace": "default", "allow_missing": True, "timeout_seconds": 7},
+        )
+    ]
+    assert client.waited == [
+        ("s1", {"workspace": "default", "expected_sandbox_id": "sandbox-1"})
+    ]
+    assert client.closed == 1
+    assert managed._client is None
+    assert managed._session is None
+
+
+@pytest.mark.parametrize(
+    ("fail_at", "kwargs"),
+    [
+        ("wait_ready", {"delete_on_exit": False}),
+        ("wait_ready", {"sandbox": "existing"}),
+        ("wait_ready", {"sandbox": _SANDBOX}),
+        ("get_session", {"sandbox": "existing"}),
+        ("create_session", {"name": "s1"}),
+        ("create_session_from_template", {"name": "s1", "workload_template": "t"}),
+    ],
+)
+def test_context_entry_failure_keeps_other_sandboxes(monkeypatch, fail_at, kwargs):
+    client = _EntryFailureClient(fail_at)
+    _use_client(monkeypatch, client)
+
+    with pytest.raises(RuntimeError), Sandbox(workspace="default", **kwargs):
+        pass
+
+    assert client.deleted == []
+    assert client.closed == 1
+
+
+def test_context_entry_failure_keeps_original_error_when_delete_fails(monkeypatch):
+    client = _EntryFailureClient("wait_ready", delete_error=OSError("delete failed"))
+    _use_client(monkeypatch, client)
+    managed = Sandbox(workspace="default")
+
+    with pytest.raises(RuntimeError) as observed, managed:
+        pass
+
+    assert observed.value is client.error
+    assert len(client.deleted) == 1
+    assert client.closed == 1
+    assert managed._client is None
+    assert managed._session is None
+
+
+def test_context_entry_failure_cleans_up_with_overridden_exit(monkeypatch):
+    class ManagedSandbox(Sandbox):
+        def __exit__(self, exc_type, exc, traceback):  # ty: ignore[incompatible-method-override]
+            super().__exit__(exc_type, exc, traceback)
+
+    client = _EntryFailureClient("wait_ready")
+    _use_client(monkeypatch, client)
+
+    with pytest.raises(RuntimeError) as observed, ManagedSandbox(workspace="default"):
+        pass
+
+    assert observed.value is client.error
+    assert len(client.deleted) == 1
+    assert client.closed == 1
+
+
+def test_context_failed_reentry_keeps_first_sandbox(monkeypatch):
+    first = _EntryFailureClient(None)
+    second = _EntryFailureClient("create_session")
+    managed = Sandbox(workspace="default", name="s1")
+    _use_client(monkeypatch, first)
+    managed.__enter__()
+    _use_client(monkeypatch, second)
+
+    with pytest.raises(RuntimeError) as observed:
+        managed.__enter__()
+
+    assert observed.value is second.error
+    assert first.deleted == []
+    assert second.deleted == []
+    assert second.closed == 1
 
 
 def test_context_closes_client_once_on_success(monkeypatch):
