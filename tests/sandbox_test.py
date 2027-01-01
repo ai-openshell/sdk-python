@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import pickle
@@ -561,6 +562,44 @@ def test_exec_sends_stdin_payload() -> None:
     assert result.exit_code == 0
     assert stub.request is not None
     assert stub.request.stdin == b"payload"
+
+
+class _OutputStub(_FakeStub):
+    def ExecSandbox(self, request, timeout=None):
+        # "é" is split across two chunks and the last character is cut off.
+        for data in (b"caf\xc3", b"\xa9\n", b"\xe2\x82"):
+            yield openshell_pb2.ExecSandboxEvent(
+                stdout=openshell_pb2.ExecSandboxStdout(data=data)
+            )
+        yield openshell_pb2.ExecSandboxEvent(
+            stderr=openshell_pb2.ExecSandboxStderr(data=b"warning\n")
+        )
+        yield from super().ExecSandbox(request, timeout)
+
+
+def test_exec_streams_output_to_text_only_streams() -> None:
+    client = _client_with_fake_stub(_OutputStub())
+    stdout, stderr = io.StringIO(), io.StringIO()
+
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        result = client.exec(
+            "sandbox-1", ["true"], workspace="default", stream_output=True
+        )
+
+    assert stdout.getvalue() == result.stdout == "café\n\ufffd"
+    assert stderr.getvalue() == result.stderr == "warning\n"
+
+
+def test_exec_streams_raw_bytes_to_binary_streams() -> None:
+    client = _client_with_fake_stub(_OutputStub())
+    stdout = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+    stderr = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        client.exec("sandbox-1", ["true"], workspace="default", stream_output=True)
+
+    assert stdout.buffer.getvalue() == b"caf\xc3\xa9\n\xe2\x82"
+    assert stderr.buffer.getvalue() == b"warning\n"
 
 
 def test_exec_forwards_owned_request_id_without_generating_one() -> None:
