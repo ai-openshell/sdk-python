@@ -4391,6 +4391,19 @@ class ServiceDiscoveryStub(object):
     """Experimental: application ingress consumers discover routes independently of sandbox
     management. The installation-report contract requires coordinated gateway,
     supervisor, and discovery-consumer upgrades; mixed lease/report versions are unsupported.
+
+    Authorization:
+    - The authorization options below apply to user/API identities (bearer/OIDC):
+    named selectors require `sandbox:read` (when scope enforcement is enabled)
+    and workspace `user` access, while platform admins bypass membership checks;
+    `all_workspaces` requires an explicit configured platform-admin role
+    (LocalDev identities are exempt when `allow_unauthenticated_users` is enabled).
+    - Operator mTLS certificates (`OU=operator`) carry implicit platform-admin
+    authority and bypass workspace membership checks when operator auth is enabled.
+    - Opt-in `OU=discovery` mTLS certificates (`mtls_auth.discovery_enabled = true`)
+    carry installation-wide, read-only discovery authority across named and
+    `all_workspaces` selectors, independently of user/operator authorization, and
+    grant no user, operator, admin, or application-request authority.
     """
 
     def __init__(self, channel):
@@ -4415,17 +4428,36 @@ class ServiceDiscoveryServicer(object):
     """Experimental: application ingress consumers discover routes independently of sandbox
     management. The installation-report contract requires coordinated gateway,
     supervisor, and discovery-consumer upgrades; mixed lease/report versions are unsupported.
+
+    Authorization:
+    - The authorization options below apply to user/API identities (bearer/OIDC):
+    named selectors require `sandbox:read` (when scope enforcement is enabled)
+    and workspace `user` access, while platform admins bypass membership checks;
+    `all_workspaces` requires an explicit configured platform-admin role
+    (LocalDev identities are exempt when `allow_unauthenticated_users` is enabled).
+    - Operator mTLS certificates (`OU=operator`) carry implicit platform-admin
+    authority and bypass workspace membership checks when operator auth is enabled.
+    - Opt-in `OU=discovery` mTLS certificates (`mtls_auth.discovery_enabled = true`)
+    carry installation-wide, read-only discovery authority across named and
+    `all_workspaces` selectors, independently of user/operator authorization, and
+    grant no user, operator, admin, or application-request authority.
     """
 
     def GetServiceRouteSnapshot(self, request, context):
         """Read installed application routes; expires_at is a consumer refresh hint.
+        Accepts user/API identities per the authorization option below or an
+        opt-in `OU=discovery` mTLS certificate.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def WatchServiceRoutes(self, request, context):
-        """Full replacement views; reauthorize during the bounded watch lifetime.
+        """Full replacement views; reauthorize during the bounded 1-minute watch lifetime.
+        Accepts user/API identities per the authorization option below or an
+        opt-in `OU=discovery` mTLS certificate. Explicit single-workspace watches
+        are capped at 16 per workspace per gateway process (`all_workspaces` bypasses
+        per-workspace tenant quotas).
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -4456,6 +4488,19 @@ class ServiceDiscovery(object):
     """Experimental: application ingress consumers discover routes independently of sandbox
     management. The installation-report contract requires coordinated gateway,
     supervisor, and discovery-consumer upgrades; mixed lease/report versions are unsupported.
+
+    Authorization:
+    - The authorization options below apply to user/API identities (bearer/OIDC):
+    named selectors require `sandbox:read` (when scope enforcement is enabled)
+    and workspace `user` access, while platform admins bypass membership checks;
+    `all_workspaces` requires an explicit configured platform-admin role
+    (LocalDev identities are exempt when `allow_unauthenticated_users` is enabled).
+    - Operator mTLS certificates (`OU=operator`) carry implicit platform-admin
+    authority and bypass workspace membership checks when operator auth is enabled.
+    - Opt-in `OU=discovery` mTLS certificates (`mtls_auth.discovery_enabled = true`)
+    carry installation-wide, read-only discovery authority across named and
+    `all_workspaces` selectors, independently of user/operator authorization, and
+    grant no user, operator, admin, or application-request authority.
     """
 
     @staticmethod
