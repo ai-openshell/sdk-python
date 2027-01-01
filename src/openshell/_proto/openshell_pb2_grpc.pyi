@@ -1473,6 +1473,19 @@ class ServiceDiscoveryStub:
     """Experimental: application ingress consumers discover routes independently of sandbox
     management. The installation-report contract requires coordinated gateway,
     supervisor, and discovery-consumer upgrades; mixed lease/report versions are unsupported.
+
+    Authorization:
+    - The authorization options below apply to user/API identities (bearer/OIDC):
+      named selectors require `sandbox:read` (when scope enforcement is enabled)
+      and workspace `user` access, while platform admins bypass membership checks;
+      `all_workspaces` requires an explicit configured platform-admin role
+      (LocalDev identities are exempt when `allow_unauthenticated_users` is enabled).
+    - Operator mTLS certificates (`OU=operator`) carry implicit platform-admin
+      authority and bypass workspace membership checks when operator auth is enabled.
+    - Opt-in `OU=discovery` mTLS certificates (`mtls_auth.discovery_enabled = true`)
+      carry installation-wide, read-only discovery authority across named and
+      `all_workspaces` selectors, independently of user/operator authorization, and
+      grant no user, operator, admin, or application-request authority.
     """
 
     @_typing.overload
@@ -1480,27 +1493,69 @@ class ServiceDiscoveryStub:
     @_typing.overload
     def __new__(cls, channel: _aio.Channel) -> ServiceDiscoveryAsyncStub: ...
     GetServiceRouteSnapshot: _grpc.UnaryUnaryMultiCallable[_openshell_pb2.GetServiceRouteSnapshotRequest, _openshell_pb2.GetServiceRouteSnapshotResponse]
-    """Read installed application routes; expires_at is a consumer refresh hint."""
+    """Read installed application routes; expires_at is a consumer refresh hint.
+    Accepts user/API identities per the authorization option below or an
+    opt-in `OU=discovery` mTLS certificate.
+    """
     WatchServiceRoutes: _grpc.UnaryStreamMultiCallable[_openshell_pb2.WatchServiceRoutesRequest, _openshell_pb2.WatchServiceRoutesResponse]
-    """Full replacement views; reauthorize during the bounded watch lifetime."""
+    """Full replacement views; reauthorize during the bounded 1-minute watch lifetime.
+    Accepts user/API identities per the authorization option below or an
+    opt-in `OU=discovery` mTLS certificate. Explicit single-workspace watches
+    are capped at 16 per workspace per gateway process (`all_workspaces` bypasses
+    per-workspace tenant quotas).
+    """
 
 @_typing.type_check_only
 class ServiceDiscoveryAsyncStub(ServiceDiscoveryStub):
     """Experimental: application ingress consumers discover routes independently of sandbox
     management. The installation-report contract requires coordinated gateway,
     supervisor, and discovery-consumer upgrades; mixed lease/report versions are unsupported.
+
+    Authorization:
+    - The authorization options below apply to user/API identities (bearer/OIDC):
+      named selectors require `sandbox:read` (when scope enforcement is enabled)
+      and workspace `user` access, while platform admins bypass membership checks;
+      `all_workspaces` requires an explicit configured platform-admin role
+      (LocalDev identities are exempt when `allow_unauthenticated_users` is enabled).
+    - Operator mTLS certificates (`OU=operator`) carry implicit platform-admin
+      authority and bypass workspace membership checks when operator auth is enabled.
+    - Opt-in `OU=discovery` mTLS certificates (`mtls_auth.discovery_enabled = true`)
+      carry installation-wide, read-only discovery authority across named and
+      `all_workspaces` selectors, independently of user/operator authorization, and
+      grant no user, operator, admin, or application-request authority.
     """
 
     def __init__(self, channel: _aio.Channel) -> None: ...
     GetServiceRouteSnapshot: _aio.UnaryUnaryMultiCallable[_openshell_pb2.GetServiceRouteSnapshotRequest, _openshell_pb2.GetServiceRouteSnapshotResponse]  # type: ignore[assignment]
-    """Read installed application routes; expires_at is a consumer refresh hint."""
+    """Read installed application routes; expires_at is a consumer refresh hint.
+    Accepts user/API identities per the authorization option below or an
+    opt-in `OU=discovery` mTLS certificate.
+    """
     WatchServiceRoutes: _aio.UnaryStreamMultiCallable[_openshell_pb2.WatchServiceRoutesRequest, _openshell_pb2.WatchServiceRoutesResponse]  # type: ignore[assignment]
-    """Full replacement views; reauthorize during the bounded watch lifetime."""
+    """Full replacement views; reauthorize during the bounded 1-minute watch lifetime.
+    Accepts user/API identities per the authorization option below or an
+    opt-in `OU=discovery` mTLS certificate. Explicit single-workspace watches
+    are capped at 16 per workspace per gateway process (`all_workspaces` bypasses
+    per-workspace tenant quotas).
+    """
 
 class ServiceDiscoveryServicer:
     """Experimental: application ingress consumers discover routes independently of sandbox
     management. The installation-report contract requires coordinated gateway,
     supervisor, and discovery-consumer upgrades; mixed lease/report versions are unsupported.
+
+    Authorization:
+    - The authorization options below apply to user/API identities (bearer/OIDC):
+      named selectors require `sandbox:read` (when scope enforcement is enabled)
+      and workspace `user` access, while platform admins bypass membership checks;
+      `all_workspaces` requires an explicit configured platform-admin role
+      (LocalDev identities are exempt when `allow_unauthenticated_users` is enabled).
+    - Operator mTLS certificates (`OU=operator`) carry implicit platform-admin
+      authority and bypass workspace membership checks when operator auth is enabled.
+    - Opt-in `OU=discovery` mTLS certificates (`mtls_auth.discovery_enabled = true`)
+      carry installation-wide, read-only discovery authority across named and
+      `all_workspaces` selectors, independently of user/operator authorization, and
+      grant no user, operator, admin, or application-request authority.
     """
 
     def GetServiceRouteSnapshot(
@@ -1508,14 +1563,22 @@ class ServiceDiscoveryServicer:
         request: _openshell_pb2.GetServiceRouteSnapshotRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_openshell_pb2.GetServiceRouteSnapshotResponse, _abc.Awaitable[_openshell_pb2.GetServiceRouteSnapshotResponse]]:
-        """Read installed application routes; expires_at is a consumer refresh hint."""
+        """Read installed application routes; expires_at is a consumer refresh hint.
+        Accepts user/API identities per the authorization option below or an
+        opt-in `OU=discovery` mTLS certificate.
+        """
 
     def WatchServiceRoutes(
         self,
         request: _openshell_pb2.WatchServiceRoutesRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_abc.Iterator[_openshell_pb2.WatchServiceRoutesResponse], _abc.AsyncIterator[_openshell_pb2.WatchServiceRoutesResponse]]:
-        """Full replacement views; reauthorize during the bounded watch lifetime."""
+        """Full replacement views; reauthorize during the bounded 1-minute watch lifetime.
+        Accepts user/API identities per the authorization option below or an
+        opt-in `OU=discovery` mTLS certificate. Explicit single-workspace watches
+        are capped at 16 per workspace per gateway process (`all_workspaces` bypasses
+        per-workspace tenant quotas).
+        """
 
 def add_ServiceDiscoveryServicer_to_server(servicer: ServiceDiscoveryServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...
 

@@ -656,14 +656,18 @@ class SandboxWorkloadConfig(_message.Message):
     def __init__(self, image: _Optional[str] = ..., environment: _Optional[_Mapping[str, str]] = ..., resources: _Optional[_Union[SandboxResources, _Mapping]] = ...) -> None: ...
 
 class SandboxResources(_message.Message):
-    __slots__ = ("cpu", "memory", "gpu")
+    __slots__ = ("cpu", "memory", "gpu", "cpu_request", "memory_request")
     CPU_FIELD_NUMBER: _ClassVar[int]
     MEMORY_FIELD_NUMBER: _ClassVar[int]
     GPU_FIELD_NUMBER: _ClassVar[int]
+    CPU_REQUEST_FIELD_NUMBER: _ClassVar[int]
+    MEMORY_REQUEST_FIELD_NUMBER: _ClassVar[int]
     cpu: str
     memory: str
     gpu: GpuResourceRequirements
-    def __init__(self, cpu: _Optional[str] = ..., memory: _Optional[str] = ..., gpu: _Optional[_Union[GpuResourceRequirements, _Mapping]] = ...) -> None: ...
+    cpu_request: str
+    memory_request: str
+    def __init__(self, cpu: _Optional[str] = ..., memory: _Optional[str] = ..., gpu: _Optional[_Union[GpuResourceRequirements, _Mapping]] = ..., cpu_request: _Optional[str] = ..., memory_request: _Optional[str] = ...) -> None: ...
 
 class SandboxServiceLevel(_message.Message):
     __slots__ = ("startup",)
