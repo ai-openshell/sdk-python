@@ -1290,8 +1290,8 @@ class SandboxClient:
         timeout_seconds: float = 60.0,
         expected_sandbox_id: str | None = None,
     ) -> None:
-        deadline = time.time() + timeout_seconds
-        while time.time() < deadline:
+        deadline = time.monotonic() + timeout_seconds
+        while True:
             try:
                 current = self.get(name, workspace=workspace)
                 if (
@@ -1303,8 +1303,10 @@ class SandboxClient:
                 if getattr(exc, "code", lambda: None)() == grpc.StatusCode.NOT_FOUND:
                     return
                 raise
-            time.sleep(1)
-        raise SandboxError(f"sandbox {name} was not deleted within timeout")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SandboxError(f"sandbox {name} was not deleted within timeout")
+            time.sleep(min(1, remaining))
 
     def wait_ready(
         self, name: str, *, workspace: str, timeout_seconds: float = 300.0
@@ -1348,8 +1350,8 @@ class SandboxClient:
         target_name: str,
         timeout_seconds: float,
     ) -> SandboxRef:
-        deadline = time.time() + timeout_seconds
-        while time.time() < deadline:
+        deadline = time.monotonic() + timeout_seconds
+        while True:
             sandbox = self.get(name, workspace=workspace)
             if sandbox.status.phase == target_phase:
                 return sandbox
@@ -1375,8 +1377,12 @@ class SandboxClient:
                 )
             if sandbox.status.phase == openshell_pb2.SANDBOX_PHASE_ERROR:
                 raise SandboxError(f"sandbox {name} entered error phase")
-            time.sleep(1)
-        raise SandboxError(f"sandbox {name} was not {target_name} within timeout")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SandboxError(
+                    f"sandbox {name} was not {target_name} within timeout"
+                )
+            time.sleep(min(1, remaining))
 
     def exec_stream(
         self,

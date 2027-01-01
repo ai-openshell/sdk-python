@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
 import pickle
@@ -3010,6 +3011,85 @@ def test_wait_ready_handles_terminal_main_process_results(
     else:
         with pytest.raises(SandboxError, match="entered error phase"):
             client.wait_ready("job-1", workspace="default", timeout_seconds=0.1)
+
+
+class _NotFoundError(grpc.RpcError):
+    def code(self) -> grpc.StatusCode:
+        return grpc.StatusCode.NOT_FOUND
+
+
+class _PhaseSequenceStub(_FakeSandboxStub):
+    """Report one phase per GetSandbox call. ``None`` means NOT_FOUND."""
+
+    def __init__(self, *phases: openshell_pb2.SandboxPhase | None) -> None:
+        super().__init__()
+        self._phases = iter(phases)
+
+    def GetSandbox(
+        self,
+        request: openshell_pb2.GetSandboxRequest,
+        timeout: float | None = None,
+    ) -> Any:
+        _ = timeout
+        phase = next(self._phases)
+        if phase is None:
+            raise _NotFoundError
+        return SimpleNamespace(
+            sandbox=_make_sandbox_proto(
+                "sandbox-1",
+                _request_sandbox(request),
+                phase=phase,
+                workspace=_request_workspace(request) or "default",
+            )
+        )
+
+
+_WAIT_CASES = [
+    (
+        "wait_ready",
+        openshell_pb2.SANDBOX_PHASE_PROVISIONING,
+        openshell_pb2.SANDBOX_PHASE_READY,
+    ),
+    (
+        "wait_stopped",
+        openshell_pb2.SANDBOX_PHASE_STOPPING,
+        openshell_pb2.SANDBOX_PHASE_STOPPED,
+    ),
+    (
+        "wait_suspended",
+        openshell_pb2.SANDBOX_PHASE_SUSPENDING,
+        openshell_pb2.SANDBOX_PHASE_SUSPENDED,
+    ),
+    ("wait_deleted", openshell_pb2.SANDBOX_PHASE_DELETING, None),
+]
+
+
+@pytest.mark.parametrize(("method", "pending", "done"), _WAIT_CASES)
+def test_wait_checks_once_more_at_the_deadline(
+    method: str,
+    pending: openshell_pb2.SandboxPhase,
+    done: openshell_pb2.SandboxPhase | None,
+) -> None:
+    client = _client_with_fake_stub(_PhaseSequenceStub(pending, done))
+    getattr(client, method)("job-1", workspace="default", timeout_seconds=0.05)
+
+    client = _client_with_fake_stub(_PhaseSequenceStub(pending, pending))
+    with pytest.raises(SandboxError, match="within timeout"):
+        getattr(client, method)("job-1", workspace="default", timeout_seconds=0.05)
+
+
+@pytest.mark.parametrize(("method", "pending", "done"), _WAIT_CASES)
+def test_wait_ignores_system_clock_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    pending: openshell_pb2.SandboxPhase,
+    done: openshell_pb2.SandboxPhase | None,
+) -> None:
+    _ = pending
+    clock = itertools.count(0, 3600)
+    monkeypatch.setattr("openshell.sandbox.time.time", lambda: next(clock))
+    client = _client_with_fake_stub(_PhaseSequenceStub(done))
+    getattr(client, method)("job-1", workspace="default", timeout_seconds=30)
 
 
 def test_create_without_args_sends_empty_metadata() -> None:
